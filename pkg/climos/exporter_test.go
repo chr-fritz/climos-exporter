@@ -18,7 +18,9 @@ package climos
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,13 +141,22 @@ func newTestExporter(t *testing.T) (*metricsExporter, *prometheus.Registry) {
 // without gathering the whole registry.
 func (m *metricsExporter) mustCollector(t *testing.T, register Register) prometheus.Collector {
 	t.Helper()
-	for _, spec := range gaugeSpecs {
-		if spec.Register == register {
-			return m.newRegisterGauge(spec)
-		}
+	return m.collectorWhere(t, func(spec gaugeSpec) bool { return spec.Register == register })
+}
+
+// namedCollector is mustCollector for a register that feeds several gauges.
+func (m *metricsExporter) namedCollector(t *testing.T, name string) prometheus.Collector {
+	t.Helper()
+	return m.collectorWhere(t, func(spec gaugeSpec) bool { return spec.Name == name })
+}
+
+func (m *metricsExporter) collectorWhere(t *testing.T, matches func(gaugeSpec) bool) prometheus.Collector {
+	t.Helper()
+	index := slices.IndexFunc(gaugeSpecs, matches)
+	if index < 0 {
+		t.Fatal("no gauge declared that matches")
 	}
-	t.Fatalf("no gauge declared for register %s", register)
-	return nil
+	return m.newRegisterGauge(gaugeSpecs[index])
 }
 
 func TestMetricsExporterReportsAnUnknownRegister(t *testing.T) {
@@ -224,4 +235,41 @@ func TestMetricsExporterReportsTheFilterMessage(t *testing.T) {
 
 	assert.Equal(t, float64('A'), testutil.ToFloat64(m.mustCollector(t, RegMessage)))
 	assert.Equal(t, float64(23*3600+59*60), testutil.ToFloat64(m.mustCollector(t, RegFilterRemaining)))
+}
+
+// TestMetricsExporterSeparatesTheStageFromTheMode replays 2026-09-12 at 19:42,
+// when stage 2 was previewed on the panel: 0x27 runs the stage while the
+// selected mode in 0x28 stays at automatic.
+func TestMetricsExporterSeparatesTheStageFromTheMode(t *testing.T) {
+	m, _ := newTestExporter(t)
+	frame := decodeHex(t, "01008506 0000 2700 02 2800 06")
+	frame[4], frame[5] = crcOf(frame)
+
+	m.handlePackage(t.Context(), newPackage(frame, false))
+
+	assert.Equal(t, 2.0, testutil.ToFloat64(m.mustCollector(t, RegFanStage)))
+	assert.Equal(t, 6.0, testutil.ToFloat64(m.mustCollector(t, RegOperatingMode)))
+}
+
+// TestMetricsExporterReadsTheExhaustFan covers the status word before and after
+// the summer ventilation started on 2026-09-12: 13 has bit 3 set, 37 does not.
+func TestMetricsExporterReadsTheExhaustFan(t *testing.T) {
+	tests := []struct {
+		statusWord byte
+		want       float64
+	}{
+		{0x0d, 1},
+		{0x25, 0},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("0x%02x", tt.statusWord), func(t *testing.T) {
+			m, _ := newTestExporter(t)
+			frame := decodeHex(t, fmt.Sprintf("01008503 0000 1a00 %02x", tt.statusWord))
+			frame[4], frame[5] = crcOf(frame)
+
+			m.handlePackage(t.Context(), newPackage(frame, false))
+
+			assert.Equal(t, tt.want, testutil.ToFloat64(m.namedCollector(t, "exhaust_fan_running")))
+		})
+	}
 }

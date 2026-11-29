@@ -188,8 +188,8 @@ func TestUnknownRegisterError(t *testing.T) {
 func TestRegisterWidthsCoverEveryNamedRegister(t *testing.T) {
 	named := []Register{
 		RegBusVersion, RegLifecycle, RegMessage, RegArticlePanel, RegError, RegArticleFanSlave, RegStatusWord,
-		RegArticleDefroster, RegRunState, RegOperatingTime, RegOperatingMode,
-		RegFilterInterval, RegFilterRemaining, RegFanSetpoint,
+		RegArticleDefroster, RegRunState, RegOperatingTime, RegFanStage, RegOperatingMode,
+		RegFilterInterval, RegFilterRemaining, RegFanSetpoint, RegFrostProtectionMode,
 		RegTemperatureIndoorIn, RegTemperatureOutside, RegTemperatureIndoorOut,
 		RegTemperatureHouseOut, RegOperatingTimeFan, RegNameFanController, RegNamePanel,
 	}

@@ -75,9 +75,12 @@ var gaugeSpecs = []gaugeSpec{
 	{RegOperatingTime, "", "operating_seconds", "Operating time as the panel counts it.", prometheus.Labels{"counter": "device"}, durationSeconds},
 	{RegOperatingTimeFan, "", "operating_seconds", "Operating time as the panel counts it.", prometheus.Labels{"counter": "fan"}, durationSeconds},
 	{RegOperatingMode, "", "operating_mode", "Operating mode selected on the panel: 1-3 fan stage, 4 boost, 5 away, 6 automatic.", nil, plainNumber},
+	{RegFanStage, "", "fan_stage", "Mode the fans actually run; differs from climos_operating_mode while a stage is previewed on the panel.", nil, plainNumber},
 	{RegRunState, "", "run_state", "Run state: 1 running, 0 shutting down, 3 shortly after a start.", nil, plainNumber},
 	{RegStatusWord, "", "status_word", "Status word: 13 while the air runs through the exchanger, 37 while the summer ventilation bypasses it.", nil, plainNumber},
-	{RegLifecycle, "", "lifecycle_state", "Event register: 0 right before a controlled shutdown, 1 and 3 at a start, 1 also on its own during normal operation.", nil, plainNumber},
+	{RegStatusWord, "", "exhaust_fan_running", "1 while the exhaust fan runs, 0 while it stands, as during the summer ventilation.", nil, exhaustFanBit},
+	{RegLifecycle, "", "lifecycle_state", "Unit switched on: 1 on, 0 off. 3 also occurs at a start and in normal operation and is not yet explained.", nil, plainNumber},
+	{RegFrostProtectionMode, "", "frost_protection_mode", "Frost protection mode: 0 eco, 1 sicher, 2 Feuchte-WT.", nil, plainNumber},
 	{RegError, "", "error_code", "Error code reported by the unit, 0 when healthy.", nil, plainNumber},
 	{RegMessage, "", "message_code", "First byte of the panel's message register: 0 without a message, 65 ('A') while the panel asks for a filter change.", nil, firstByte},
 }
@@ -96,6 +99,12 @@ func durationSeconds(value RegisterValue) float64 {
 
 func plainNumber(value RegisterValue) float64 {
 	return float64(value.Uint())
+}
+
+// exhaustFanBit reads bit 3 of the status word, which drops while the summer
+// ventilation stops the exhaust fan and while the devices re-register.
+func exhaustFanBit(value RegisterValue) float64 {
+	return float64((value.Uint() >> 3) & 1)
 }
 
 // firstByte reads the message register, whose remaining fifteen bytes have only

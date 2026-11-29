@@ -144,7 +144,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Register 0x28, am Bedienteil gewählt. Eine hier gewählte Stoßlüftung wirkt tatsächlich — die Leistungsaufnahme steigt —, der Lüfter-Sollwert 0x55 zeigt sie aber nicht: der meldet nur den 0-10-V-Eingang.",
+      "description": "Register 0x28, am Bedienteil gewählt. Eine hier gewählte Stoßlüftung wirkt tatsächlich — die Leistungsaufnahme steigt —, der Lüfter-Sollwert 0x55 zeigt sie aber nicht: der meldet nur den 0-10-V-Eingang. Was die Lüfter tatsächlich fahren, zeigt die Lüfterstufe 0x27 im Zustandsverlauf.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1048,7 +1048,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 8,
+        "w": 4,
         "x": 16,
         "y": 11
       },
@@ -1087,6 +1087,93 @@
       "type": "stat"
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Register 0x7b, die am Bedienteil gewählte Frostschutz-Art. Feuchte-WT ist der Standard für den Enthalpietauscher; ihre Schwelle steht vermutlich in 0x4c, bei −3,0 °C.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "text",
+                  "index": 0,
+                  "text": "eco"
+                },
+                "1": {
+                  "color": "text",
+                  "index": 1,
+                  "text": "sicher"
+                },
+                "2": {
+                  "color": "green",
+                  "index": 2,
+                  "text": "Feuchte-WT"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 11
+      },
+      "id": 14,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "climos_frost_protection_mode",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Frostschutz",
+      "type": "stat"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -1104,7 +1191,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Register 0x1d, 0x28, 0x1a, 0x08, 0x0e und 0x09. 0x08 und 0x0e melden sich nur bei Ereignissen, ihre Linien bleiben daher meist leer. Was 0x08 außer einem Start markiert, ist offen — es feuert auch im laufenden Betrieb.",
+      "description": "Register 0x1d, 0x28, 0x27, 0x1a mit Bit 3, 0x08, 0x0e und 0x09. Die Lüfterstufe 0x27 weicht von der Betriebsart ab, solange am Bedienteil eine Stufe in der Vorschau steht. Der Fortluftventilator steht während der Sommerlüftung und kurz bei einer Neuanmeldung der Geräte. 0x08 meldet, ob die Anlage eingeschaltet ist; den Wert 3 erklärt das noch nicht. 0x08 und 0x0e melden sich nur bei Ereignissen, ihre Linien bleiben daher meist leer.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1176,6 +1263,54 @@
             "matcher": {
               "id": "byName",
               "options": "Betriebsart"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "1": {
+                        "color": "super-light-blue",
+                        "index": 0,
+                        "text": "Stufe 1"
+                      },
+                      "2": {
+                        "color": "light-blue",
+                        "index": 1,
+                        "text": "Stufe 2"
+                      },
+                      "3": {
+                        "color": "blue",
+                        "index": 2,
+                        "text": "Stufe 3"
+                      },
+                      "4": {
+                        "color": "purple",
+                        "index": 3,
+                        "text": "Stoßlüftung"
+                      },
+                      "5": {
+                        "color": "yellow",
+                        "index": 4,
+                        "text": "Abwesend"
+                      },
+                      "6": {
+                        "color": "green",
+                        "index": 5,
+                        "text": "Automatik"
+                      }
+                    },
+                    "type": "value"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Lüfterstufe"
             },
             "properties": [
               {
@@ -1303,11 +1438,72 @@
                 ]
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fortluftventilator"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "0": {
+                        "color": "orange",
+                        "index": 0,
+                        "text": "steht"
+                      },
+                      "1": {
+                        "color": "green",
+                        "index": 1,
+                        "text": "läuft"
+                      }
+                    },
+                    "type": "value"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Anlage 0x08"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "0": {
+                        "color": "orange",
+                        "index": 0,
+                        "text": "aus"
+                      },
+                      "1": {
+                        "color": "green",
+                        "index": 1,
+                        "text": "an"
+                      },
+                      "3": {
+                        "color": "yellow",
+                        "index": 2,
+                        "text": "3 (ungeklärt)"
+                      }
+                    },
+                    "type": "value"
+                  }
+                ]
+              }
+            ]
           }
         ]
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 24,
         "x": 0,
         "y": 16
@@ -1360,6 +1556,18 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
+          "expr": "climos_fan_stage",
+          "instant": false,
+          "legendFormat": "Lüfterstufe",
+          "range": true,
+          "refId": "G"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
           "expr": "climos_status_word",
           "instant": false,
           "legendFormat": "Statuswort",
@@ -1372,9 +1580,21 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
+          "expr": "climos_exhaust_fan_running",
+          "instant": false,
+          "legendFormat": "Fortluftventilator",
+          "range": true,
+          "refId": "H"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
           "expr": "climos_lifecycle_state",
           "instant": false,
-          "legendFormat": "Ereignis 0x08",
+          "legendFormat": "Anlage 0x08",
           "range": true,
           "refId": "D"
         },
@@ -1412,7 +1632,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 26
       },
       "id": 30,
       "panels": [],
@@ -1513,7 +1733,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 25
+        "y": 27
       },
       "id": 31,
       "options": {
@@ -1687,7 +1907,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 25
+        "y": 27
       },
       "id": 32,
       "options": {
@@ -1743,7 +1963,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 33
+        "y": 35
       },
       "id": 40,
       "panels": [],
@@ -1845,7 +2065,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 34
+        "y": 36
       },
       "id": 41,
       "options": {
@@ -1923,7 +2143,7 @@
         "h": 8,
         "w": 5,
         "x": 12,
-        "y": 34
+        "y": 36
       },
       "id": 42,
       "options": {
@@ -1991,7 +2211,7 @@
         "h": 4,
         "w": 7,
         "x": 17,
-        "y": 34
+        "y": 36
       },
       "id": 43,
       "options": {
@@ -2061,7 +2281,7 @@
         "h": 4,
         "w": 7,
         "x": 17,
-        "y": 38
+        "y": 40
       },
       "id": 44,
       "options": {
@@ -2103,7 +2323,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 42
+        "y": 44
       },
       "id": 50,
       "panels": [],
@@ -2261,7 +2481,7 @@
         "h": 12,
         "w": 14,
         "x": 0,
-        "y": 43
+        "y": 45
       },
       "id": 51,
       "options": {
@@ -2333,7 +2553,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Busversion und Artikelnummern, die der Master beim Adressscan nach einem Neustart meldet. Er kündigt die anderen Knoten an, sich selbst nie — die Artikelnummer des Masters steht deshalb nur am Bedienteil.",
+      "description": "Busversion und Artikelnummern, die der Master beim Adressscan nach einem Neustart meldet. Die Artikelnummer des Masters fehlt: Sie steht in 0x03 im ersten Frame des Neustart-Abzugs, und der kommt hier nie mit gültigem CRC an.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2364,7 +2584,7 @@
         "h": 12,
         "w": 10,
         "x": 14,
-        "y": 43
+        "y": 45
       },
       "id": 52,
       "options": {
