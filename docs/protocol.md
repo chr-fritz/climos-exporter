@@ -47,10 +47,13 @@ characters out of it. When a real frame starts, the receiver is still inside one
 of those phantom characters and swallows the first real byte — it arrives as
 `0x00`. Every other byte of the frame is intact.
 
-Because every address on this bus begins with `0x01`, the byte is recoverable:
-when the CRC fails and the first byte is `0x00`, the same window is checked once
-more with `0x01` substituted. Without that repair the framer discards 88 % of
-the traffic:
+The byte is recoverable because nearly every frame begins with `0x01`, the high
+byte of a device address: when the CRC of the frame as received fails and its
+first byte is `0x00`, the same window is checked once more with `0x01`
+substituted. The frame as received is checked first because the master also
+sends frames that really begin with `0x00`, see [the time
+frame](#the-time-frame). Without that repair the framer discards 88 % of the
+traffic:
 
 | Frame type    | without repair | actually sent |       kept | Carries                        |
 | ------------- | -------------: | ------------: | ---------: | ------------------------------ |
@@ -105,6 +108,13 @@ it passes mark parity every single time — 409 frames out of 409, not one repai
 and fails space parity almost always. The byte the framer restores is therefore
 not a guess about an address space. It is the frame marker itself, and its eight
 data bits are `0x01`.
+
+It is the first marked character, not the only one. The ESPHome component in
+[IggePop/esphome-climos200](https://github.com/IggePop/esphome-climos200), which
+also transmits on this unit, measured the ninth bit with edge timing on an ESP32
+and found it on byte 0 *and* byte 1, and the devices ignore a frame whose second
+byte lacks it. The comparison above cannot see the second marker: byte 1 carries
+the data bits `0x00`, and a null that fails parity looks like every other null.
 
 Mark parity is no way to run the bus, because the data characters are the ones
 failing it: nine bytes in ten arrive as `0x00` and eleven times fewer frames
@@ -199,13 +209,16 @@ address to a device:
 The bus names two of them in full — `0x88` reads `Fan controller` and `0x8b`
 reads `Touch TFT 1`, which is the panel's own wording for `ETA0036E31E` — but
 the third has no name on the bus: `0x09`, which looks like a third name slot,
-carries the panel's message instead, see the live values. The master itself is `SWZ0024B32B` and never
-appears on the bus: it announces the others but not itself. The remaining addresses are asked twice and stay
-silent, which matches the panel's list of attached devices — master, control
-unit, fan slave and defroster are ticked, the heater and the EWT damper are not.
-The address map in the `Adressen` sheet does not apply to this firmware: it
-assigns `0x0105` and `0x0106` to the defroster and the electric heater, and
-nothing answers at either address here.
+carries the panel's message instead, see the live values. The master itself is
+`SWZ0024B32B`. It is not in the scan, but its article number is register `0x03`,
+the first record of the restart dump after the bus version. That frame never
+arrives here with a valid CRC — everything behind `0x0b` reads as nulls — so the
+number shows only in the raw bytes. The remaining addresses are asked twice and
+stay silent, which matches the panel's list of attached devices — master,
+control unit, fan slave and defroster are ticked, the heater and the EWT damper
+are not. The address map in the `Adressen` sheet does not apply to this
+firmware: it assigns `0x0105` and `0x0106` to the defroster and the electric
+heater, and nothing answers at either address here.
 
 The address space itself is inherited. The predecessor uses the same
 `0x0100` … `0x01ff` range, with `0x0101` the master, `0x0102` the control panel
@@ -226,10 +239,17 @@ in bulk.
 
 | Command         | Meaning                                                                            |
 | --------------- | ---------------------------------------------------------------------------------- |
+| `0x00`          | time frame from the master to `0x0000`, every 5 s, see below                        |
 | `0x80` / `0x81` | enumeration request and answer, payload `00 00 01 07 01` plus article number         |
-| `0x84` / `0x86` | keep-alive poll and data request, never carry a payload                             |
+| `0x83`          | full dump request, `01 01 83 00`, answered with `01 00 83 00` and `0x00` – `0x94`     |
+| `0x84`          | keep-alive poll, never carries a payload                                            |
 | `0x85`          | register data to `0x0100` — everything worth exporting                              |
-| `0x87`          | device answer to the master, payload `00` plus a two byte value, see below           |
+| `0x86` / `0x87` | the master asking a device for its receipt, and the receipt, see below              |
+
+The full dump request is the last step of a panel's registration, and the
+ESPHome component triggered it by sending the frame itself: the master pushes
+every register within about a second, the devices register anew, and `0x1a`
+drops from `0d` to `01` for about 13 s while the fan stops.
 
 ## Payloads are register records
 
@@ -245,8 +265,10 @@ wire; it is fixed per register.
 
 The width table comes from the complete register dump the master emits after
 every restart: the ids ascend there, so the packet length pins each width down
-unambiguously. A decoder has to stop at the first unknown register — without its
-width, everything behind it shifts.
+unambiguously. The exceptions are `0x01`, `0x02` and `0x04`, whose widths follow
+from the length of the time frame, and `0x03`, `0x05` – `0x07` and `0x0a`, read
+from the raw bytes of the first dump frame. A decoder has to stop at the first
+unknown register — without its width, everything behind it shifts.
 
 Value types:
 
@@ -255,14 +277,28 @@ Value types:
   so `climos_register` publishes the unsigned wire value and only the registers
   whose sign is established — the four temperatures, which go below zero every
   winter — are also published interpreted under their own metric.
-- **3 and 4 bytes** version and firmware stamps, printed as `1.7.1` and left out
-  of `climos_register`, where they would read as large nonsense integers.
+- **3 and 4 bytes** the bus version, printed as `1.7.1`, and dates and times of
+  day: four bytes weekday, day, month and year after 2000, three bytes second,
+  minute and hour. All of them are left out of `climos_register`, where they
+  would read as large nonsense integers.
 - **5 bytes** counter: minute, hour, days uint16, years. A year is exactly 365
   days, checked against the rollover between the 2026-06-20 and 2026-07-20
   recordings.
 - **11 and 16 bytes** ASCII. The 16 byte ones start with a device type byte
   followed by 15 characters of name.
 - **8 bytes** bit field, see the weekly schedule.
+
+### The time frame
+
+Every five seconds the master sends `00 00 00 0e .. .. 01 00
+[weekday][day][month][year] 02 00 [s][min][h] 04 00 00`: command `0x00` to
+address `0x0000`, carrying three register records. The weekday counts from
+Monday as 0 — 2026-11-28 came through as `05 1c 0b 1a`, a Saturday. Only the
+date survives on this line: from the time of day onwards everything arrives as
+nulls, so the CRC holds for about one frame a day, 1 of 17 266 on 2026-11-28.
+Nobody receipts the date and the time; when they are set, the master takes them
+over and repeats them the same way, as it does with other values it takes over
+itself, such as `00 00 85 03 .. .. 07 00 00` for switching the unit off.
 
 ## Register map
 
@@ -277,11 +313,11 @@ Value types:
 | `0x55` |     2 | fan setpoint, 0.1 %              | 2.1 s  | 24.6 – 70.0 %    | measured   |
 | `0x1d` |     1 | run state                        | 0.1 s  | 0, 1, 3, 4       | inferred   |
 | `0x1a` |     1 | status word                      | 0.3 s  | 0, 1, 13         | inferred   |
-| `0x08` |     1 | event register, see below        | event  | 0, 1, 3          | open       |
+| `0x08` |     1 | unit on, set through `0x07`      | event  | 0, 1, 3          | inferred   |
 | `0x0e` |     1 | error code, never ≠ 0 in 12 days | 0.25 s | 0                | inferred   |
-| `0x62` |     1 | fires when a setting is changed  | event  | 0, 11, 12        | open       |
-| `0x27` |     1 | operating mode running, on change | event | 4, 5, 6          | measured   |
-| `0x28` |     1 | operating mode running, on change | event | 4, 5, 6          | measured   |
+| `0x62` |     1 | fan stage previewed on the panel | event  | 0, 11, 12        | measured   |
+| `0x27` |     1 | fan stage or mode actually run   | event  | 1 – 6            | measured   |
+| `0x28` |     1 | operating mode selected          | event  | 2, 4, 5, 6       | measured   |
 | `0x29` |     1 | operating mode to fall back to    | event | 5, 6             | measured   |
 | `0x44` |     1 | unidentified, 136 – 141          | 3.5 s  | see below        | open       |
 | `0x25` |     1 | constant 0x36                    | 60 s   | 54               | open       |
@@ -295,9 +331,13 @@ in the minute the filter runtime was reset. The fifteen bytes behind it stayed
 spaces. Whether `41` is a character or a bit field, and which other messages it
 carries, takes a second message to tell.
 
-`0x27`, `0x28` and `0x29` carry the mode codes from the `Lüfterstufen` sheet:
-1 – 3 fan stage, 4 boost, 5 away, 6 automatic. `0x27` and `0x28` move together
-and hold the mode that is running; `0x29` holds the one to fall back to.
+`0x27`, `0x28` and `0x29` carry the mode codes from the `Lüfterstufen` sheet: 1
+– 3 fan stage, 4 boost, 5 away, 6 automatic. `0x28` holds the mode selected and
+`0x29` the one to fall back to. `0x27` is what the fans actually run: in
+automatic it carries the stage of the weekly programme while `0x28` stays at 6,
+and while a stage is previewed on the panel it carries that stage. Here it
+mostly equals `0x28`, because automatic follows the 0-10 V input rather than the
+weekly programme.
 
 The manual says what the two special modes are, which the recordings could only
 describe from the outside. Boost runs at the air volume of fan stage 3 for a
@@ -313,22 +353,25 @@ reports 3 for the first seconds after a start.
 
 `0x1a` read 13 through all twelve recordings and now reads 37, which is bit 3
 giving way to bit 5 at the moment the summer ventilation started. During the
-switch it passed through 45, which is both bits at once. Bit 3 and bit 5 read as
-the two ways the unit can move air: through the exchanger, or past it with the
-exhaust fan stopped.
+switch it passed through 45, which is both bits at once. Bit 3 is the exhaust
+fan: it drops when the summer ventilation stops that fan, and while the devices
+register anew after a full dump request, when the fan stops too. Bit 5 marks the
+summer ventilation.
 
-`0x62` had never appeared in twelve days of recordings. It arrived on
-2026-09-12 in the same second that a fan stage was changed on the panel, took 11
-and later 12, and fell back to 0 both times. It is not in the restart dump, so
-its width comes from the frame that carried it behind `0x2e`: one byte. What the
-value counts is open — an index of which setting changed is the obvious guess.
+`0x62` is the preview of a fan stage while it is being set on the panel: `0b`,
+`0c` and `0d` for stages 1 to 3, which the fan slave runs at once, and `00` ends
+the preview. On 2026-09-12 at 19:41 it read `0b` while `0x27` ran stage 1, then
+`0c` with `0x27` at 2, and fell to 0 as `0x27` returned to 6. It is not in the
+restart dump, so its width comes from the frame that carried it behind `0x2e`:
+one byte.
 
-`0x08` was read here as a start and shutdown marker, which is too narrow. It
-does report 0 immediately before a controlled shutdown and then 1 and 3 while
-coming up, but on 2026-07-20, a day with no restart at all, it reported 1 on its
-own at 10:17, at 20:17 and at 00:29, and live on 2026-09-12 it went from 3 to 1
-during steady operation. What it marks besides a start is open. The metric is
-still called `climos_lifecycle_state`, a name from the narrower reading.
+`0x08` reports whether the unit is switched on, 1 on and 0 off, and is set
+through `0x07`, which the restart dump holds at 1. It goes to 0 immediately
+before a controlled shutdown. It also takes 3, while coming up and a few times a
+day in steady operation — on 2026-07-20, a day with no restart at all, it moved
+at 10:17, 20:17 and 00:29 — which that reading does not explain. The metric is
+called `climos_lifecycle_state`, a name from a narrower reading as a start and
+shutdown marker.
 
 ### Counters, five bytes
 
@@ -371,13 +414,14 @@ re-sending the unchanged mode, and `0x09` cleared 25 seconds later.
 | Reg            | Width | Value                   | Meaning                                    |
 | -------------- | ----: | ----------------------- | ------------------------------------------ |
 | `0x00`         |     3 | `01 07 01`              | bus version, shown as 1.7.1 on the panel   |
+| `0x03`         |    11 | `SWZ0024B32B`           | article number of the master               |
 | `0x0d`         |    11 | `ETA0036E31E`           | article number of TFT 1                    |
 | `0x19`         |    11 | `SWZ0025B27A`           | article number of the fan slave            |
 | `0x1c`         |    11 | `ST00064E26E`           | article number of the defroster            |
 | `0x88`         |    16 | `c2` + `Fan controller` | type byte and name of the fan slave        |
 | `0x8b`         |    16 | `c7` + `Touch TFT 1`    | type byte and name of TFT 1                |
-| `0x89`, `0x8c` |     4 | `06 08 0a 17`           | identical on both, likely a firmware stamp |
-| `0x8a`, `0x8d` |     3 | `09 2f 0c`, `24 2e 0c`  | differs per device                         |
+| `0x89`, `0x8c` |     4 | `06 08 0a 17`           | date per device, Sunday 2023-10-08         |
+| `0x8a`, `0x8d` |     3 | `09 2f 0c`, `24 2e 0c`  | time per device, 12:47:09 and 12:46:36     |
 
 ### Settings
 
@@ -412,15 +456,17 @@ climos-exporter replay <after>.bin --against <before>.bin
 | `0x4d` – `0x50` | 17, 17, 100, 100            | 0-10 V: Umin 1.7 V, n_min 17 %, Umax 10.0 V, n_max 100 %   |
 | `0x51` – `0x54` | 50, 20, 190, 80             | 4-20 mA: Imin, n_min, Imax, n_max                          |
 | `0x4a` – `0x4c` | −2.0, −3.0, −3.0 °C         | frost protection thresholds, one per mode                  |
+| `0x7b`          | 2                           | frost protection mode: 0 eco, 1 sicher, 2 Feuchte-WT       |
 | `0x56`, `0x60`  | 22.0 °C                     | unidentified                                               |
 | `0x64` – `0x78` | 21 registers of 8 bytes     | weekly schedule                                            |
 
-The manual names three frost protection modes — *eco*, *sicher* and *Feuchte-WT*,
-each with its own threshold, the last being the standard for an enthalpy
-exchanger and the only one that applies to this device. Three modes with one
-threshold each is what `0x4a` – `0x4c` are, rather than three unrelated limits.
-At the threshold the fans are switched off for a while; on a Comfort the PTC
-defroster is energised first and the fans follow only if that is not enough.
+The manual names three frost protection modes — *eco*, *sicher* and
+*Feuchte-WT*, each with its own threshold, the last being the standard for an
+enthalpy exchanger and the only one that applies to this device. Three modes
+with one threshold each is what `0x4a` – `0x4c` are, rather than three unrelated
+limits, and `0x7b` selects the mode: it holds 2, Feuchte-WT. At the threshold
+the fans are switched off for a while; on a Comfort the PTC defroster is
+energised first and the fans follow only if that is not enough.
 
 The fan stages are settled. The panel's Lüfterstufen screen shows 18 %, 47 % and
 85 %, and when stage 1 was moved from 17 % to 18 % it was `0x2e` that followed,
@@ -464,9 +510,12 @@ Mon-Fri   aa aa aa aa aa aa aa aa · 5f 55 55 55 55 55 55 55 · aa aa aa aa aa a
 Sat-Sun   aa aa aa aa aa aa aa aa · aa aa aa aa aa aa aa aa · aa aa aa aa aa aa aa aa
 ```
 
-`0xaa` is `10` repeated, so stage 2; `0x55` is `01`, so stage 1. The stored
-programme drops to stage 1 during the working day from Monday to Friday and
-holds stage 2 at the weekend, with one hour of stage 3 around 08:00 (the `0x5f`).
+`0xaa` is `10` repeated, so stage 2; `0x55` is `01`, so stage 1, and `00` stops
+the fans. Within a byte the first quarter hour sits in the two lowest bits,
+which the ESPHome component confirmed by writing a programme and reading it back
+on the panel. The stored programme drops to stage 1 during the working day from
+Monday to Friday and holds stage 2 at the weekend; the `0x5f` is stage 3 from
+08:00 to 08:30, followed by stage 1.
 
 It is not in effect: the unit runs off the 0-10 V input, and `0x55` follows the
 KNX setpoint even where the programme would ask for something else.
@@ -508,12 +557,12 @@ fan speed.
 
 Both modes take effect, boost upward and away downward. Away running stage 1 for
 part of every hour is what the four minutes caught above cannot show and the
-manual states outright. `0x27` and `0x28` carry
-the mode that is running; `0x29` follows every selection except the boost, where
-it holds at 6. That fits a field holding the mode to return to: a boost expires
-by itself, while away and a fixed fan stage last until they are changed. The same boost is in the
-recordings: on 2026-07-20 `0x28` read 4 from 08:25:11 to 08:54:19 and the draw
-sat at 94 to 97 W for exactly those 29 minutes.
+manual states outright. Selected from the panel, a mode shows in `0x27` and
+`0x28` alike; `0x29` follows every selection except the boost, where it holds at
+6. That fits a field holding the mode to return to: a boost expires by itself,
+while away and a fixed fan stage last until they are changed. The same boost is
+in the recordings: on 2026-07-20 `0x28` read 4 from 08:25:11 to 08:54:19 and the
+draw sat at 94 to 97 W for exactly those 29 minutes.
 
 What does *not* move through any of it is `0x55`, which held 24.7 % throughout,
 and `0x44`, which held 139. So `0x55` reports the 0-10 V input and nothing else
@@ -543,19 +592,17 @@ The photographs stay out of the repository and sit beside the checkout in
 each screen sit next to each other. What each one showed is written into the
 tables here, which is what a later reader can work from.
 
-**The device answers `0x87`** are *not* settled. They were recorded here as
-acknowledgements carrying the CRC of the frame just sent, which held for the
-handful of frames examined during a restart but falls apart at scale: across
-2026-07-20 only 4 165 of 29 491 of them match that rule, 14 %. Their payload is
-`00` plus a two byte value: 2 616 distinct values across the 33 098 answers of
-2026-09-11, but with fifteen of them covering 85 % of the traffic and `00 00`
-the most frequent. A handful of states plus a long tail is what a fingerprint of
-the sending device's state looks like — and the `Befehlsbeschreibung`
-sheet describes exactly that handshake for the older firmware, where a device
-answers a poll with "nothing changed" or "yes, my configuration changed" and the
-master then asks for it. The matches during a restart fit that too: right after
-the master pushes a configuration, the device's fingerprint is the CRC of what
-it just received. None of this is proven.
+**The device answers `0x87`** are delivery receipts. The master asks a device
+with `01 xx 86 00`, and the device answers `01 01 87 83 .. .. 00 [CRC lo][CRC
+hi]` with the CRC of the data frame it received. The ESPHome component in
+[IggePop/esphome-climos200](https://github.com/IggePop/esphome-climos200)
+confirmed that for every frame it sent and for every frame of the panel, and the
+recordings agree: on 2026-11-28, 29 376 of 29 378 valid answers carry the CRC
+field of a `0x85` frame within the 400 bytes before them, where a random two
+byte value appears in that window 0.1 % of the time. Against the previous valid
+frame only 2 % match, and against the last twelve 14 %, because the receipted
+frame is usually one the framer here has lost. Date and time are receipted by
+nobody; the master takes them over itself.
 
 ## The predecessor generation
 
@@ -592,10 +639,10 @@ panel:
 | master → panel | `02 02 03 00 10 ed`                            | send me what changed          |
 | panel → master | `01 11 04 00 02 18 22 11 04 07 08 0f 03 01 …`  | the record, `03` is the stage |
 
-That is the handshake the `Befehlsbeschreibung` sheet describes and the one the
-`0x87` answers here are suspected to be, now with a byte level capture behind
-it. Bit 7 as a flag on a byte that otherwise carries a number is the same
-convention this unit's length byte uses.
+That is the handshake the `Befehlsbeschreibung` sheet describes, now with a byte
+level capture behind it. This unit answers its polls differently, with a receipt
+for the last frame received, see `0x87` above. Bit 7 as a flag on a byte that
+otherwise carries a number is the same convention this unit's length byte uses.
 
 The same thread pins down what the fan slave is. The four NTC temperature
 sensors, a Hall sensor, the motor control and the bypass control all hang on it,
@@ -636,11 +683,13 @@ The trigger is the outdoor temperature. On those January days the daily minimum
 sat between −2 °C and −4 °C, and the frost protection thresholds in the
 configuration are `0x4a` = −2.0 °C with `0x4b` and `0x4c` = −3.0 °C.
 
-The recordings begin on 2026-02-21, and from then on the daily minimum never
-fell below −1 °C; the highest power draw between February and April was 41 W and
-is fully explained by the fan. So while the device is there and answering polls,
-nothing in the recordings shows it heating, and the register map holds no
-register for that state.
+The recordings begin on 2026-02-21, and from then until November the daily
+minimum never fell below −1 °C; the highest power draw between February and
+April was 41 W and is fully explained by the fan. The night from 24 to 25
+November 2026 reached −2.0 °C, still above the −3.0 °C that `0x4c` sets for
+Feuchte-WT, the mode `0x7b` selects, and the defroster stayed off. So while the
+device is there and answering polls, nothing in the recordings shows it heating,
+and the register map holds no register for that state.
 
 The panel's message log names the shape such a register takes: on 2024-08-12 at
 20:35 it recorded *Fehler am Eingang — TempFromBusDEFR*, a temperature the
@@ -722,13 +771,19 @@ The frame carries a target address and no source, no authentication and no
 sequence number, so nothing in it distinguishes a frame of ours from one of the
 master's.
 
-What the recordings cannot answer is who is allowed to write to `0x0100`. The
-mode frame appears before the master polls the fan slave and publishes `0x27`
-and `0x29`, which reads like the panel writing and the master reconciling
-afterwards. Against that stands the unresolved `0x87` answer above: there is a
-device to master channel here that is not understood, and the panel may well be
-using it, in which case the master owns `0x0100` and an injected frame would be
-ignored or overwritten on the next cycle.
+Anyone may write to `0x0100`. The ESPHome component in
+[IggePop/esphome-climos200](https://github.com/IggePop/esphome-climos200) does:
+nobody answers the broadcast poll `01 FF 84 00`, about every 9 s, the bus then
+stays silent for about 158 ms, and a frame sent into that window is taken by the
+master like one from the panel, without registering as a second panel. It has
+set the operating mode (`0x28`), t_som (`0x41` together with `0x1b`), the summer
+ventilation release (bit 7 of `0x1b`), fan stages 1 and 3 (`0x2e`, `0x30`), the
+boost duration (`0x3b`), the frost protection mode (`0x7b`), the weekly schedule
+(at most six registers per frame, like the panel), the unit on and off (`0x07`)
+and date and time (`0x01`, `0x02`), and the panel showed each new value. That
+fits the order on the bus: the mode frame appears before the master polls the
+fan slave and publishes `0x27` and `0x29`. The recordings here have no
+timestamps, so the silent window cannot be checked against them.
 
 The predecessor generation was tried and supplies the failure modes.
 Transmitting works: an Arduino answered the startup scan at `0x0103`, was
@@ -746,9 +801,10 @@ This unit is not that generation — the mode frames above are real writes to
 verdict does not transfer. The failure mode does: a wrong answer at the wrong
 address takes the whole bus down, not just the injected frame.
 
-### The route the manufacturer already provides
+### The route the manufacturer provides
 
-There is a way that does not depend on any of that. The manual describes
+The other way, which the window after the broadcast poll makes unnecessary, is
+a second control panel. The manual describes
 connecting up to three control panels: they hang in parallel on the same X1
 terminal, each is given an address of its own in Setup under *Mehrere
 Bedienteile*, and every panel leaves the factory on address 1, so a second one
@@ -757,13 +813,10 @@ give a communication fault. And the sentence that matters: the operating mode of
 the unit follows the last command given at *any* of the connected panels.
 
 So a device that presents itself as the second or third panel is a configuration
-the unit is built for, not an intrusion into one. The master would poll it of its
-own accord, it would answer a poll with the change flag, and it would hand over
-the record when the master asks for it — the handshake the predecessor capture
-shows and the `0x87` answers are suspected to be. That is a different proposition
-from injecting a frame at `0x0100` and hoping the master does not overwrite it,
-and it explains why the forum attempts failed where this might not: their
-generation had no second panel to be.
+the unit is built for, not an intrusion into one. The master would poll it of
+its own accord, it would answer a poll with the change flag, and it would hand
+over the record when the master asks for it. It explains why the forum attempts
+failed where this might not: their generation had no second panel to be.
 
 Three addresses in the scan range answer nothing today, which is where such a
 device would sit — but it has to be there at the right moment. The master scans
@@ -780,25 +833,25 @@ to one full interval before it can report at all. What follows is immediate —
 when the fan stage was changed on 2026-09-12, the master published the new value
 in the very next frame after the poll it came in on.
 
-### What still stands in the way
+### What stands in the way on this adapter
 
-- The first byte has to carry the marker. A frame begins with a character whose
-  ninth bit is set, which on this adapter means switching to mark parity for that
-  one byte and back to space for the rest, with the USB round trip of each switch
-  sitting in the gap. Whether the receivers tolerate that gap is untested. The
-  trick of sending a frame twice belongs to reading, not to writing: a sender
-  sets the marker itself.
+- The first two bytes have to carry the marker; the devices ignore a frame where
+  only the first does. On this adapter that means mark parity for two bytes and
+  space for the rest, with the USB round trip of each switch sitting in the gap,
+  and whether the receivers tolerate that gap is untested. The ESPHome component
+  avoids the question by generating the frames bit by bit with the ESP32's RMT
+  peripheral instead of its UART.
 - The bus is busy. Measured over 1 373 447 gaps on 2026-09-12: the median gap is
-  zero, the 75th percentile 9 idle bytes and the 95th 30. One frame needs 10.3 ms
-  at 9600 baud with eleven bits per character, two need 20.6 ms, so a frame fits
-  into 27.6 % of the gaps and a doubled frame into 13.7 %. A sender has to wait
-  for a gap rather than transmit blind, or it collides with a poll.
+  zero, the 75th percentile 9 idle bytes and the 95th 30. One frame needs 10.3
+  ms at 9600 baud with eleven bits per character, two need 20.6 ms, so a frame
+  fits into 27.6 % of the gaps and a doubled frame into 13.7 %. A sender has to
+  wait for a gap rather than transmit blind, or it collides with a poll; the
+  silence after the broadcast poll is the gap that holds.
 
-
-A staged way to find out, each step observable and reversible: off the bus
+ A staged way to find out, each step observable and reversible: off the bus
 first, against a second adapter or a logic analyser, to see that the sequence
-really produces one character with the ninth bit set and the rest without, which
-risks nothing at all; then on the bus, write the mode that is already set,
+really produces two characters with the ninth bit set and the rest without,
+which risks nothing at all; then on the bus, write the mode that is already set,
 which is a no-op if it is accepted and equally a no-op if it is not; then the
 mode that is wanted. `climos_error_code`, the panel's message log and a dip in
 `climos_frames_total` are what a collision or a rejected write would show up in.
@@ -900,13 +953,9 @@ to the wrong sensor.
   setpoint, because it describes the duct rather than the demand. That fits
   every observation above except one: a resistance estimate should creep as the
   filter loads, and `0x44` is exactly constant within a day.
-- **What the `0x87` answers carry.** A two byte value, fifteen of which cover
-  85 % of the answers with a tail of 2 600 more, matching the CRC of the
-  preceding frame in 14 % of cases and unexplained in the rest. The predecessor's
-  poll and change handshake is the best fit so far.
-- **What `0x08` marks.** Beyond a start and a controlled shutdown it fires on
-  its own a few times a day, and neither the operating mode nor the fan setpoint
-  moves with it.
+- **What `0x08` = 3 means.** 0 and 1 are off and on; 3 occurs while coming up
+  and a few times a day in steady operation, and neither the operating mode nor
+  the fan setpoint moves with it.
 - **The filter overrun counter.** The panel counts how far the interval has
   been exceeded, but no register moved while the filter was overdue on
   2026-11-14. `0x3f` reaches the bus only in the restart dump, so a restart
@@ -916,13 +965,6 @@ to the wrong sensor.
   panel keeps one counter this document has no register for — how far the filter
   interval has been exceeded — but `0x3f` at 11 days fits that better than 100
   does.
-- **Bit order in the weekly schedule**, which decides whether the stage 3 hour
-  runs from 08:00 to 08:30 or from 08:30 to 09:00. The fourth state, fans
-  stopped, has not been seen in any recording.
-- **`0x64` – `0x78` as the schedule** is corroborated by the manufacturer's
-  description of the weekly programme, which has four states per quarter hour
-  and edits in the groups Mo-Fr and Sa-So. What stays open is only which bit
-  pattern means which state, and in which order the slots run.
 - **Which register reports the fan's actual output.** `0x55` is the 0-10 V input
   and stays put while a boost from the panel drives the draw from 18 W to 95 W,
   so something must carry it, and nothing in the map moves with it. The fan
@@ -933,16 +975,16 @@ to the wrong sensor.
   remaining bits of `0x0073` are unread, and the panel offers a post-heater and
   an EWT damper that are not fitted here, which is where the others most likely
   belong.
-- **What `0x62` counts.** It fires only when a setting is changed and took 11 and
-  12 on the one occasion recorded.
 - **`0x56` and `0x60`** both hold 22.0 °C. They were read as the bypass
   temperature and then as the summer ventilation threshold; the panel shows that
   threshold to be 24.0 °C in `0x41`, so both readings were wrong and what these
   two carry is open.
 - **Which register carries the defroster's state and its bus temperature.** The
-  node answers every poll, but nothing it sends changes while it is idle. That
-  needs a recording from a day below −2 °C; the first such day after 2026-02-21
-  is still to come.
+  node answers every poll, but nothing it sends changes while it is idle. With
+  `0x7b` at Feuchte-WT the threshold is most likely `0x4c` = −3.0 °C. The
+  coldest night since 2026-02-21, 24 to 25 November 2026, reached −2.0 °C in
+  Prometheus and −1.5 °C on the bus; the draw stayed below 100 W and no unknown
+  register appeared. A day below −3 °C is still to come.
 - **The read buffer in `reader.go`** grows without bound as long as no frame can
   be extracted. It does not happen in the recordings, because a unit without
   power delivers no bytes at all.
@@ -951,7 +993,17 @@ to the wrong sensor.
 
 The manual is the manufacturer's own and describes this device. Everything
 attributed above to the predecessor generation, to Paul's service or to other
-owners comes from the threads below it; none of those describes this unit.
+owners comes from the threads below it; none of those describes this unit. The
+ESPHome component does: the same model on the same bus version.
+
+- [IggePop/esphome-climos200](https://github.com/IggePop/esphome-climos200) and
+  issue [#120](https://github.com/chr-fritz/climos-exporter/issues/120) — an
+  ESPHome component on a CLIMOS F 200 with bus version 1.7.1 that reads and
+  transmits. It is the source for the ninth bit on both address bytes, the time
+  frame, the delivery receipts, writing in the silence after the broadcast poll,
+  the full dump request, and the meaning of `0x03`, `0x07`/`0x08`, `0x27`,
+  `0x62`, `0x7b`, `0x89` – `0x8d` and the bit order of the weekly schedule. Each
+  of those that the recordings here can show is checked against them above.
 
 - **Betriebsanleitung CLIMOS F 200, Version 2.0_03/2019**, PAUL Wärmerückgewinnung
   GmbH, 64 pages, served from Zehnder's media library as
