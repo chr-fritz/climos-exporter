@@ -83,8 +83,9 @@ var gaugeSpecs = []gaugeSpec{
 }
 
 // identityRegisters make up the label set of climos_device_info, in the order
-// the labels are declared. The master announces the other nodes but not itself,
-// so its own article number never reaches the bus.
+// the labels are declared. The master's own article number in 0x03 is left out:
+// it sits in the first frame of the restart dump, which never arrives here with
+// a valid CRC.
 var identityRegisters = []Register{
 	RegBusVersion, RegArticlePanel, RegArticleFanSlave, RegArticleDefroster,
 }

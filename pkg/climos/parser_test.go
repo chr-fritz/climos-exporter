@@ -31,7 +31,6 @@ func TestParsePackage(t *testing.T) {
 		wantRegister Register
 		wantTenths   float64
 	}{
-		{"invalid package", "0000000e7b0101000517061202003725130400", ErrNoRegisterData, 0, 0},
 		{"poll without payload", "010484002 87d", ErrNoRegisterData, 0, 0},
 		{"temperatures", "01008513d9aa4400 8c 8100dc00 82007d00 8300eb00 84008c00", nil, RegTemperatureOutside, 12.5},
 		{"temperatures with counters", "01008521c79126000804ba000144008e8100d20082004b008300eb00840064008500060cb90001", nil, RegTemperatureOutside, 7.5},
@@ -87,6 +86,44 @@ func findRegister(t *testing.T, data *DataPackage, register Register) RegisterVa
 	}
 	t.Fatalf("register %s not found in %s", register, data)
 	return RegisterValue{}
+}
+
+// TestParsePackageReadsTheTimeFrame covers the master's time frame, which
+// begins with 0x00 and carries the date in 0x01 and the time of day in 0x02.
+// The weekday counts from Monday as 0: 2026-11-28 was a Saturday.
+func TestParsePackageReadsTheTimeFrame(t *testing.T) {
+	data := decodeHex(t, "0000000e0000 0100051c0b1a 0200 0d2f12 040000")
+	data[4], data[5] = crcOf(data)
+
+	got, err := ParsePackage(t.Context(), newPackage(data, false))
+
+	require.NoError(t, err)
+	values := got.(*DataPackage)
+	assert.Equal(t, []byte{0x05, 0x1c, 0x0b, 0x1a}, findRegister(t, values, 0x01).Raw)
+	assert.Equal(t, []byte{0x0d, 0x2f, 0x12}, findRegister(t, values, 0x02).Raw)
+	assert.Equal(t, uint64(0), findRegister(t, values, 0x04).Uint())
+}
+
+// TestParsePackageReadsTheMasterEcho covers a value the master takes over
+// itself and repeats with 0x00 as its first byte, here "unit off" in 0x07.
+func TestParsePackageReadsTheMasterEcho(t *testing.T) {
+	data := decodeHex(t, "000085030000 070000")
+	data[4], data[5] = crcOf(data)
+
+	got, err := ParsePackage(t.Context(), newPackage(data, false))
+
+	require.NoError(t, err)
+	assert.Equal(t, uint64(0), findRegister(t, got.(*DataPackage), 0x07).Uint())
+}
+
+// TestParsePackageKeepsTheDateOfATruncatedTimeFrame covers a time frame cut
+// short by one byte, which still reads as Saturday 2018-06-23, 19:37:55.
+func TestParsePackageKeepsTheDateOfATruncatedTimeFrame(t *testing.T) {
+	got, err := ParsePackage(t.Context(), newPackage(decodeHex(t, "0000000e7b0101000517061202003725130400"), false))
+
+	assert.ErrorIs(t, err, ErrTruncatedPayload)
+	require.NotNil(t, got)
+	assert.Equal(t, []byte{0x05, 0x17, 0x06, 0x12}, findRegister(t, got.(*DataPackage), 0x01).Raw)
 }
 
 func TestParsePackageRejectsPackagesWithoutRegisterData(t *testing.T) {

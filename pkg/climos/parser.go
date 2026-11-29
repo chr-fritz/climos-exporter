@@ -58,7 +58,7 @@ func ParsePackage(ctx context.Context, p *Package) (ParsedPackage, error) {
 	}
 
 	switch p.Command {
-	case BroadcastRequest, BroadcastAnswer, GetSet:
+	case TimeFrame, BroadcastRequest, BroadcastAnswer, GetSet:
 		return parseDataCommand(ctx, p)
 	default:
 		logCommandWithoutData(ctx, p)

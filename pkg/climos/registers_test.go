@@ -163,16 +163,17 @@ func TestRegisterValue_IsNumeric(t *testing.T) {
 }
 
 // TestNumericRegistersAreOneOrTwoBytes is what lets IsNumeric decide on width
-// alone: every wider register in the table is a version, a stamp, a counter,
-// text or a bit field, none of which reads as a number.
+// alone: every wider register in the table is the version, a date, a time of
+// day, a counter, text or a bit field, none of which reads as a number.
 func TestNumericRegistersAreOneOrTwoBytes(t *testing.T) {
 	structured := map[Register]bool{
-		RegBusVersion: true, 0x89: true, 0x8a: true, 0x8c: true, 0x8d: true,
+		RegBusVersion: true, 0x01: true, 0x02: true,
+		0x89: true, 0x8a: true, 0x8c: true, 0x8d: true,
 	}
 	for register, width := range registerWidths {
 		if width == 3 || width == 4 {
 			assert.True(t, structured[register],
-				"register %s is %d bytes wide but not a known version or stamp", register, width)
+				"register %s is %d bytes wide but not the version, a date or a time", register, width)
 		}
 	}
 }

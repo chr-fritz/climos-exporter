@@ -26,7 +26,8 @@ import (
 var ErrorToShort = errors.New("data is to short")
 var nullPackage = []byte{0, 0, 0, 0, 0, 0}
 
-// leadingAddressByte is the high byte of every address on this bus.
+// leadingAddressByte is what the swallowed first byte of a frame almost always
+// was: the high byte of a device address.
 const leadingAddressByte = 0x01
 
 // Package is a small structure that represents a message that was delivered from the ventilation system.
@@ -61,8 +62,8 @@ type Command byte
 func (c Command) String() string {
 	command := asHex([]byte{byte(c)})
 	switch c {
-	case Status:
-		return "Status(" + command + ")"
+	case TimeFrame:
+		return "TimeFrame(" + command + ")"
 	case BroadcastRequest:
 		return "BroadcastRequest(" + command + ")"
 	case BroadcastAnswer:
@@ -81,7 +82,7 @@ func (c Command) String() string {
 }
 
 const (
-	Status           = Command(0)
+	TimeFrame        = Command(0)
 	BroadcastRequest = Command(0x80)
 	BroadcastAnswer  = Command(0x81)
 	Alive            = Command(0x84)
@@ -151,8 +152,8 @@ func extractPackage(data []byte) (extractedPackage, error) {
 // idle gap. The idle line sits in the space state, so the receiver reads a
 // continuous run of null characters and is still inside one of them when the
 // real start bit arrives — it swallows the first byte and reports 0x00 instead.
-// Every address on this bus begins with 0x01, which makes the byte recoverable.
-// Without this, 88% of the frames fail their CRC and are dropped.
+// It is only a fallback, because the master also sends frames that really begin
+// with 0x00. Without it, 88% of the frames fail their CRC and are dropped.
 func repairLeadingByte(data []byte) ([]byte, bool) {
 	if data[0] != 0x00 {
 		return nil, false

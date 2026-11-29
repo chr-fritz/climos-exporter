@@ -206,7 +206,7 @@ func TestCommand_String(t *testing.T) {
 		command Command
 		want    string
 	}{
-		{Status, "Status(0x00)"},
+		{TimeFrame, "TimeFrame(0x00)"},
 		{BroadcastRequest, "BroadcastRequest(0x80)"},
 		{BroadcastAnswer, "BroadcastAnswer(0x81)"},
 		{Alive, "Alive(0x84)"},

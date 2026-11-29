@@ -98,10 +98,12 @@ func (e UnknownRegisterError) Unwrap() error {
 // registerWidths gives the byte width of every known register value. The widths
 // are not on the wire: they come from the register dump the master emits after
 // a bus restart, where the ids ascend so the packet length pins each one down.
-// 0x62 is the exception: it stays out of that dump and first reached the bus on
-// 2026-09-12, so its width comes from a frame that carried it behind 0x2e.
+// Exceptions: 0x62 comes from a frame that carried it behind 0x2e, 0x01, 0x02
+// and 0x04 from the length of the master's time frame, and 0x03, 0x05 – 0x07
+// and 0x0a from the raw first dump frame, which never arrives with a valid CRC.
 var registerWidths = map[Register]int{
-	0x00: 3, 0x01: 1, 0x02: 1, 0x08: 1, 0x09: 16,
+	0x00: 3, 0x01: 4, 0x02: 3, 0x03: 11, 0x04: 1, 0x05: 1, 0x06: 1, 0x07: 1,
+	0x08: 1, 0x09: 16, 0x0a: 16,
 	0x0d: 11, 0x0e: 1, 0x0f: 1, 0x12: 1, 0x15: 1, 0x18: 1,
 	0x19: 11, 0x1a: 1, 0x1b: 2, 0x1c: 11, 0x1d: 1, 0x1e: 1, 0x21: 1,
 	0x24: 1, 0x25: 1, 0x26: 5, 0x27: 1, 0x28: 1, 0x29: 1, 0x2a: 1, 0x2b: 1,
@@ -155,8 +157,8 @@ func decodeRegisters(payload []byte) ([]RegisterValue, error) {
 
 // IsNumeric reports whether Uint and Int carry a meaningful value. Every
 // register that holds a number is one or two bytes wide; three and four are the
-// version and the firmware stamps, which read as large nonsense integers, and
-// anything wider is a counter, text or a bit field.
+// bus version, dates and times of day, which read as large nonsense integers,
+// and anything wider is a counter, text or a bit field.
 func (v RegisterValue) IsNumeric() bool {
 	return len(v.Raw) >= 1 && len(v.Raw) <= 2
 }
