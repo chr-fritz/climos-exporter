@@ -179,6 +179,32 @@ func Test_extractPackage_realCapture(t *testing.T) {
 	assert.Equal(t, 6, repaired, "only the frames that follow a gap need repairing")
 }
 
+// Test_extractPackage_rejectsChanceTimeFrames covers windows whose CRC holds by
+// accident and whose third byte reads as the time frame command, taken from
+// tmp/2026-12-03.bin at 504693 and 2026-12-04.bin at 5915817 and 11930246.
+func Test_extractPackage_rejectsChanceTimeFrames(t *testing.T) {
+	tests := []struct {
+		name   string
+		window string
+	}{
+		{"inside the panel message", "2025003655000000000486004a1b010187000000000000000886002b6e010187" +
+			"00000000000000000000000000008783162d00905900048400287d01"},
+		{"before a register frame", "00840049080100850300000000000000000e423e010004040c1a0200000000000000" +
+			"00000000000000000000008519f741090000202020202020202020202020202020250036550000000000000000"},
+		{"repaired before a register frame", "008400490801008503350000000000098400793f0100850329331d0001000000" +
+			"00000000000000000000000000008400490801008513bbd244008e8100b4008200ecff8300f5008400230000098400"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			extracted, err := extractPackage(decodeHex(t, tt.window))
+
+			if err == nil {
+				assert.NotEqual(t, TimeFrame, Command(extracted.Data[2]), "chance frame %x", extracted.Data)
+			}
+		})
+	}
+}
+
 func crcOf(data []byte) (byte, byte) {
 	crc := calculateCrc(append(append([]byte{}, data[0:4]...), data[6:]...))
 	return crc[0], crc[1]

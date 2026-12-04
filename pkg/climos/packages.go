@@ -138,14 +138,21 @@ func extractPackage(data []byte) (extractedPackage, error) {
 			continue
 		}
 
-		if ValidateCrc(possiblePackage) {
+		if ValidateCrc(possiblePackage) && isPlausibleHeader(possiblePackage) {
 			return extractedPackage{Data: possiblePackage, NextStart: expectedEnd}, nil
 		}
-		if repaired, ok := repairLeadingByte(possiblePackage); ok {
+		if repaired, ok := repairLeadingByte(possiblePackage); ok && isPlausibleHeader(repaired) {
 			return extractedPackage{Data: repaired, NextStart: expectedEnd, Repaired: true}, nil
 		}
 	}
 	return extractedPackage{}, ErrorToShort
+}
+
+// isPlausibleHeader rejects the windows whose CRC holds only by chance, which
+// over a day's millions of windows happens a few dozen times. The master sends
+// its time frame to 0x0000 only, and a chance hit read as one would be decoded.
+func isPlausibleHeader(frame []byte) bool {
+	return Command(frame[2]) != TimeFrame || (frame[0] == 0 && frame[1] == 0)
 }
 
 // repairLeadingByte restores the first byte of a frame that started after an
