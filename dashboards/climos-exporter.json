@@ -1191,7 +1191,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Register 0x1d, 0x28, 0x27, 0x1a mit Bit 3, 0x08, 0x0e und 0x09. Die Lüfterstufe 0x27 weicht von der Betriebsart ab, solange am Bedienteil eine Stufe in der Vorschau steht. Der Fortluftventilator steht während der Sommerlüftung und kurz bei einer Neuanmeldung der Geräte. 0x08 meldet, ob die Anlage eingeschaltet ist; den Wert 3 erklärt das noch nicht. 0x08 und 0x0e melden sich nur bei Ereignissen, ihre Linien bleiben daher meist leer.",
+      "description": "Register 0x1d, 0x28, 0x27, 0x1a mit Bit 3, 0x08, 0x0e und 0x09. Die Lüfterstufe 0x27 weicht von der Betriebsart ab, solange am Bedienteil eine Stufe in der Vorschau steht. Der Fortluftventilator steht während der Sommerlüftung und kurz bei einer Neuanmeldung der Geräte. 0x08 meldet, ob die Anlage eingeschaltet ist; 3 steht für den Anlauf.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1491,7 +1491,7 @@
                       "3": {
                         "color": "yellow",
                         "index": 2,
-                        "text": "3 (ungeklärt)"
+                        "text": "Anlauf"
                       }
                     },
                     "type": "value"

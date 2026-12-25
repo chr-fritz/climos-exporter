@@ -313,7 +313,7 @@ itself, such as `00 00 85 03 .. .. 07 00 00` for switching the unit off.
 | `0x55` |     2 | fan setpoint, 0.1 %              | 2.1 s  | 24.6 – 70.0 %    | measured   |
 | `0x1d` |     1 | run state                        | 0.1 s  | 0, 1, 3, 4       | inferred   |
 | `0x1a` |     1 | status word                      | 0.3 s  | 0, 1, 13         | inferred   |
-| `0x08` |     1 | unit on, set through `0x07`      | event  | 0, 1, 3          | inferred   |
+| `0x08` |     1 | unit on, set through `0x07`      | 5 s    | 0, 1, 3          | inferred   |
 | `0x0e` |     1 | error code, never ≠ 0 in 12 days | 0.25 s | 0                | inferred   |
 | `0x62` |     1 | fan stage previewed on the panel | event  | 0, 11, 12        | measured   |
 | `0x27` |     1 | fan stage or mode actually run   | event  | 1 – 6            | measured   |
@@ -367,11 +367,15 @@ one byte.
 
 `0x08` reports whether the unit is switched on, 1 on and 0 off, and is set
 through `0x07`, which the restart dump holds at 1. It goes to 0 immediately
-before a controlled shutdown. It also takes 3, while coming up and a few times a
-day in steady operation — on 2026-07-20, a day with no restart at all, it moved
-at 10:17, 20:17 and 00:29 — which that reading does not explain. The metric is
-called `climos_lifecycle_state`, a name from a narrower reading as a start and
-shutdown marker.
+before a controlled shutdown. While the unit comes up it also takes 3: the frames
+carrying it, for instance in the starts of 2026-08-05, 08-06 and 08-21, sit next
+to `0x1d` = 3, and the next `0x08` to arrive reads 1 again. In steady operation
+the master repeats the register every five seconds, but with the receiver's
+parity check on only a few of those frames a day arrive, three on 2026-07-20,
+all reading 1. That leaves the 3 standing for hours: on 2026-08-06 the next 1
+came through seven and a half hours later. The metric is called
+`climos_lifecycle_state`, a name from a narrower reading as a start and shutdown
+marker.
 
 ### Counters, five bytes
 
@@ -953,9 +957,6 @@ to the wrong sensor.
   setpoint, because it describes the duct rather than the demand. That fits
   every observation above except one: a resistance estimate should creep as the
   filter loads, and `0x44` is exactly constant within a day.
-- **What `0x08` = 3 means.** 0 and 1 are off and on; 3 occurs while coming up
-  and a few times a day in steady operation, and neither the operating mode nor
-  the fan setpoint moves with it.
 - **The filter overrun counter.** The panel counts how far the interval has
   been exceeded, but no register moved while the filter was overdue on
   2026-11-14. `0x3f` reaches the bus only in the restart dump, so a restart
