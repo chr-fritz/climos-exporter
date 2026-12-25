@@ -125,7 +125,7 @@ exporter:
 | `climos_run_state`                           | `0x1d`         | 1 running, 0 shutting down, 3 shortly after a start |
 | `climos_status_word`                         | `0x1a`         | status word, 13 during normal operation            |
 | `climos_exhaust_fan_running`                 | `0x1a` bit 3   | 1 while the exhaust fan runs                       |
-| `climos_lifecycle_state`                     | `0x08`         | unit on (1) or off (0); 3 not yet explained        |
+| `climos_lifecycle_state`                     | `0x08`         | unit on (1) or off (0), 3 while starting up        |
 | `climos_frost_protection_mode`               | `0x7b`         | 0 eco, 1 sicher, 2 Feuchte-WT                      |
 | `climos_error_code`                          | `0x0e`         | error code, 0 when healthy                         |
 | `climos_message_code`                        | `0x09`         | panel message, 65 (`A`) while a filter change is due |
