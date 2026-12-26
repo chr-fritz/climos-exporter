@@ -1975,7 +1975,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "repaired sind Frames, deren erstes Adressbyte die Leerlaufleitung verschluckt hat und das wieder eingesetzt wurde. Ohne diese Reparatur ginge der Großteil des Verkehrs verloren.",
+      "description": "repaired sind Frames, deren erstes Adressbyte an der Paritätsprüfung gescheitert ist und wieder eingesetzt wurde. Der Exporter schaltet die Prüfung ab, daher sollten hier kaum welche auftauchen.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -2108,7 +2108,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Geht der Anteil gegen null, hat die Leitung eine Fail-Safe-Vorspannung und der Empfänger verliert keine Bytes mehr.",
+      "description": "Sollte nahe null liegen. Steigt der Anteil, ist die Paritätsprüfung der Schnittstelle wieder an und etwa die Hälfte der Frames geht verloren.",
       "fieldConfig": {
         "defaults": {
           "color": {

@@ -41,39 +41,60 @@ temperatures alone — as it is below — is the sensible part of the recovery o
 
 ## The bytestream and its defect
 
-56 % of all bytes in a recording are `0x00`. That is the idle line: it sits in
-the space state rather than mark, so the receiver reads a continuous run of null
-characters out of it. When a real frame starts, the receiver is still inside one
-of those phantom characters and swallows the first real byte — it arrives as
-`0x00`. Every other byte of the frame is intact.
+The recordings up to 2026-12-26 consist of `0x00` to 56 %. More than half of
+those nulls were never on the bus: the receiver put them there. The exporter
+reads at space parity, the first two characters of every frame carry a ninth bit
+that fails it, and with the parity check on (`INPCK` without `IGNPAR` or
+`PARMRK`, which is what the serial library sets) Linux hands out `0x00` for every
+character with an error. The FTDI driver takes the error from the status byte of
+a USB packet and applies it to all characters in the packet, so intact
+neighbours are lost along with the marked ones.
 
-The byte is recoverable because nearly every frame begins with `0x01`, the high
-byte of a device address: when the CRC of the frame as received fails and its
-first byte is `0x00`, the same window is checked once more with `0x01`
-substituted. The frame as received is checked first because the master also
-sends frames that really begin with `0x00`, see [the time
-frame](#the-time-frame). Without that repair the framer discards 88 % of the
-traffic:
+Turning the check off gives the characters as they were received. On 2026-12-26
+it was off for fifteen minutes on the running exporter, with `stty -inpck`. Two
+stretches of 398 737 bytes each, one from before and one from within that time:
 
-| Frame type    | without repair | actually sent |       kept | Carries                        |
-| ------------- | -------------: | ------------: | ---------: | ------------------------------ |
-| `01 00 85 13` |         16 216 |        41 626 |     39.0 % | the four temperatures          |
-| `01 00 85 03` |        295 875 |     1 419 124 |     20.8 % | a single register              |
-| `01 01 87 83` |          7 482 |        29 472 |     25.4 % | device answers to the master   |
-| `01 04 84 00` |            372 |       424 001 |      0.1 % | slave poll                     |
-| `01 00 85 20` |              0 |         1 438 |      0.0 % | filter countdown, fan setpoint |
-| `01 00 85 21` |              2 |         1 437 |      0.1 % | operating hour counters        |
-| **total**     |    **320 939** | **2 691 263** | **11.9 %** | measured on 2026-09-11         |
+|                                 | check on | check off |
+| ------------------------------- | -------: | --------: |
+| share of `0x00` bytes           |   57.1 % |    22.8 % |
+| frames decoded                  |   27 577 |    51 054 |
+| of these repaired               |   88.3 % |       0 % |
+| data frames                     |   16 143 |    25 537 |
+| time frames with a valid CRC    | 0 of 179 | 180 of 180 |
 
-Frames that follow their predecessor without a gap keep their first byte. That
-is the only reason the temperatures came through at all.
+Both stretches are fifteen minutes long and hold the same number of bytes, so
+the check adds nothing to the stream, it only overwrites. The idle line leaves no
+trace either: without the check no run of twelve or more nulls remains.
 
-The cause is electrical and would be fixed by fail-safe bias on the A/B pair,
-which also removes the flood of nulls. The sniffers built for the predecessor
-generation used 120 Ω across A and B and 2.2 kΩ to each rail, which is the
-arrangement that holds an undriven line at mark. The repair in software works
-either way. `climos_frames_total{result="repaired"}` shows how many frames it
-saves; as that share approaches zero, the line is healthy.
+The exporter turns the check off itself, in
+[`port_linux.go`](../pkg/climos/port_linux.go).
+
+Recordings made with the check on stay readable because the first byte can be
+restored. Nearly every frame begins with `0x01`, the high byte of a device
+address: when the CRC of the frame as received fails and its first byte is
+`0x00`, the same window is checked once more with `0x01` substituted. The frame
+as received is checked first because the master also sends frames that really
+begin with `0x00`, see [the time frame](#the-time-frame). What the repair saves
+in such a recording, measured on 2026-09-11:
+
+| Frame type    | without repair |  with repair |       kept | Carries                        |
+| ------------- | -------------: | -----------: | ---------: | ------------------------------ |
+| `01 00 85 13` |         16 216 |       41 626 |     39.0 % | the four temperatures          |
+| `01 00 85 03` |        295 875 |    1 419 124 |     20.8 % | a single register              |
+| `01 01 87 83` |          7 482 |       29 472 |     25.4 % | device answers to the master   |
+| `01 04 84 00` |            372 |      424 001 |      0.1 % | slave poll                     |
+| `01 00 85 20` |              0 |        1 438 |      0.0 % | filter countdown, fan setpoint |
+| `01 00 85 21` |              2 |        1 437 |      0.1 % | operating hour counters        |
+| **total**     |    **320 939** | **2 691 263** | **11.9 %** |                               |
+
+The repair brings back the first byte and nothing else. Frames that lost more
+stay lost, about half of them, and unevenly: the temperatures arrived 444 times
+out of 447, the panel message in `0x09` 15 times out of 179. Counts and rates in this
+document that were taken from recordings before 2026-12-26 are therefore lower
+bounds.
+
+`climos_frames_total{result="repaired"}` stays near zero while the check is off.
+A rising share means it is on again.
 
 ## Eleven bits per character
 
@@ -115,18 +136,15 @@ also transmits on this unit, measured the ninth bit with edge timing on an ESP32
 and found it on byte 0 *and* byte 1, and the devices ignore a frame whose second
 byte lacks it. The comparison above cannot see the second marker: byte 1 carries
 the data bits `0x00`, and a null that fails parity looks like every other null.
+Both runs had the parity check on, which is what makes the two modes differ.
 
 Mark parity is no way to run the bus, because the data characters are the ones
 failing it: nine bytes in ten arrive as `0x00` and eleven times fewer frames
 survive. What it buys is the knowledge that the marker is there.
 
-The idle gap matters on top of that. Under space parity the first byte survives
-21.7 % of the time when the frame follows another one back to back, and 0.0 % of
-the time — 17 cases in 64 351 — when idle bytes came before it. So two separate
-things destroy it: the parity error always, and the misalignment after an idle
-stretch on top. Only a receiver that reports parity per character would get the
-frame boundary for free; on this FTDI adapter the error arrives per USB packet,
-which is why a fifth of the back to back frames slip through intact.
+With the check on, the first byte survives only where the USB packet it travels in
+carries no error flag, which is why a fifth of the frames that follow another one
+back to back slipped through intact.
 
 ## How the bus is wired
 
@@ -154,17 +172,9 @@ termination, and the 120 Ω pads on the USB adapter stay unpopulated. Its RS-485
 side is galvanically isolated and controls the transmit direction by itself,
 which is worth knowing for the writing section below.
 
-The line carries no fail-safe bias. That is what the idle nulls are: of a space
-parity recording, about 44 % of all bytes are characters the receiver invents
-while nothing drives the pair, over and above the roughly 8 % that are swallowed
-frame markers. Bias could be fitted at X1, where 24 V and ground sit on the same
-terminal as the pair — a pull-up from X1.2 to X1.1 and a pull-down from X1.3 to
-X1.4. The value follows from whatever termination is already on the bus, which an
-ohmmeter across A and B reads off a dead bus: about 60 Ω means both ends are
-terminated and 2.7 kΩ resistors give 250 mV, 120 Ω means one end and wants
-5.6 kΩ, and a few kΩ means none, where 10 to 47 kΩ is plenty. None of this is
-fitted here, and it would not fix the first byte: the parity error on the marker
-survives any amount of bias.
+Whether the line has a fail-safe bias is open. The nulls that seemed to show it
+has none came from the parity check, and without the check the idle line produces
+no characters, so nothing here asks for one.
 
 One caution the manual is explicit about: the RJ45 sockets serve the internal bus
 and nothing else, and any other use damages the control and operating modules.
@@ -211,9 +221,9 @@ reads `Touch TFT 1`, which is the panel's own wording for `ETA0036E31E` — but
 the third has no name on the bus: `0x09`, which looks like a third name slot,
 carries the panel's message instead, see the live values. The master itself is
 `SWZ0024B32B`. It is not in the scan, but its article number is register `0x03`,
-the first record of the restart dump after the bus version. That frame never
-arrives here with a valid CRC — everything behind `0x0b` reads as nulls — so the
-number shows only in the raw bytes. The remaining addresses are asked twice and
+the first record of the restart dump after the bus version. In the recordings
+made with the parity check on, that frame never has a valid CRC — everything
+behind `0x0b` reads as nulls — so the number shows only in the raw bytes. The remaining addresses are asked twice and
 stay silent, which matches the panel's list of attached devices — master,
 control unit, fan slave and defroster are ticked, the heater and the EWT damper
 are not. The address map in the `Adressen` sheet does not apply to this
@@ -293,9 +303,10 @@ Value types:
 Every five seconds the master sends `00 00 00 0e .. .. 01 00
 [weekday][day][month][year] 02 00 [s][min][h] 04 00 00`: command `0x00` to
 address `0x0000`, carrying three register records. The weekday counts from
-Monday as 0 — 2026-11-28 came through as `05 1c 0b 1a`, a Saturday. Only the
-date survives on this line: from the time of day onwards everything arrives as
-nulls, so the CRC holds for about one frame a day, 1 of 17 266 on 2026-11-28.
+Monday as 0 — 2026-11-28 came through as `05 1c 0b 1a`, a Saturday. In the
+recordings made with the parity check on, only the date survives and the CRC
+holds for about one frame a day, 1 of 17 266 on 2026-11-28; without the check
+every one is valid.
 Nobody receipts the date and the time; when they are set, the master takes them
 over and repeats them the same way, as it does with other values it takes over
 itself, such as `00 00 85 03 .. .. 07 00 00` for switching the unit off.
@@ -845,12 +856,11 @@ in the very next frame after the poll it came in on.
   and whether the receivers tolerate that gap is untested. The ESPHome component
   avoids the question by generating the frames bit by bit with the ESP32's RMT
   peripheral instead of its UART.
-- The bus is busy. Measured over 1 373 447 gaps on 2026-09-12: the median gap is
-  zero, the 75th percentile 9 idle bytes and the 95th 30. One frame needs 10.3
-  ms at 9600 baud with eleven bits per character, two need 20.6 ms, so a frame
-  fits into 27.6 % of the gaps and a doubled frame into 13.7 %. A sender has to
-  wait for a gap rather than transmit blind, or it collides with a poll; the
-  silence after the broadcast poll is the gap that holds.
+- The bus is busy: 443 bytes a second, of 872 that 9600 baud can carry at eleven
+  bits per character. How long the gaps are does not show in a recording, because
+  the idle line leaves no bytes. A sender has to wait for a gap rather than
+  transmit blind, or it collides with a poll; the silence after the broadcast
+  poll is the gap that holds.
 
  A staged way to find out, each step observable and reversible: off the bus
 first, against a second adapter or a logic analyser, to see that the sequence

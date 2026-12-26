@@ -21,12 +21,11 @@ configures that itself, you only pass the device node.
 
 Reading is passive. The exporter never writes to the bus.
 
-> **Note on wiring.** The bus idles in the space state, which the receiver reads
-> as a continuous run of null characters. That costs the first byte of most
-> frames; the exporter reconstructs it, see
-> [the protocol notes](docs/protocol.md#the-bytestream-and-its-defect). Watch
-> `climos_frames_total{result="repaired"}` — if fail-safe bias is present on the
-> A/B pair, that share drops towards zero.
+> **Note on parity.** The first two characters of every frame carry a ninth bit
+> that fails space parity. The exporter turns the kernel's parity check off so
+> that they arrive anyway, see
+> [the protocol notes](docs/protocol.md#the-bytestream-and-its-defect).
+> `climos_frames_total{result="repaired"}` should therefore stay near zero.
 
 ## Running it
 
@@ -157,7 +156,7 @@ than the dashboard can leave a panel empty — `climos_operating_seconds` gained
 its `fan` counter after v0.1.0, for instance.
 
 The bus section is the one to look at when something is off: a rising repaired
-share means the line is losing bytes, and a rising unknown register count means
+share means the receiver is losing bytes, and a rising unknown register count means
 a device reports something this exporter cannot place.
 
 ## Writing to the bus
