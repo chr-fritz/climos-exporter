@@ -34,8 +34,8 @@ import (
 // and a PC UART reads that by putting its parity bit where the ninth data bit
 // sits. On this controller family the ninth bit marks a character as an
 // address, so space parity passes the data characters and rejects the marked
-// ones while mark parity does the opposite. docs/protocol.md records why space
-// is the setting that yields whole frames.
+// ones while mark parity does the opposite. The exporter runs on space with the
+// check turned off, which keeps both; docs/protocol.md records what that gains.
 type Parity string
 
 const (
@@ -101,21 +101,8 @@ func (r *reader) PackagesChan() chan *Package {
 }
 
 func (r *reader) Run(ctx context.Context) error {
-	parity, known := parityModes[r.parity]
-	if !known {
-		return fmt.Errorf("unknown parity %q, expected space, mark or none", r.parity)
-	}
-
-	mode := &serial.Mode{
-		BaudRate:          9600,
-		DataBits:          8,
-		Parity:            parity,
-		StopBits:          serial.OneStopBit,
-		InitialStatusBits: nil,
-	}
 	var err error
-	r.client, err = serial.Open(r.dev, mode)
-
+	r.client, err = openPort(r.dev, r.parity)
 	if err != nil {
 		return err
 	}
@@ -123,6 +110,26 @@ func (r *reader) Run(ctx context.Context) error {
 	go r.read(ctx)
 
 	return nil
+}
+
+// openPort configures the line. Mark parity keeps the receiver's parity check:
+// the check is what tells the marked characters from the others.
+func openPort(dev string, parity Parity) (serial.Port, error) {
+	lineParity, known := parityModes[parity]
+	if !known {
+		return nil, fmt.Errorf("unknown parity %q, expected space, mark or none", parity)
+	}
+
+	mode := &serial.Mode{
+		BaudRate: 9600,
+		DataBits: 8,
+		Parity:   lineParity,
+		StopBits: serial.OneStopBit,
+	}
+	if parity == ParitySpace {
+		return openKeepingFaultyBytes(dev, mode)
+	}
+	return serial.Open(dev, mode)
 }
 
 func (r *reader) read(ctx context.Context) {

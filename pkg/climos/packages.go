@@ -155,12 +155,12 @@ func isPlausibleHeader(frame []byte) bool {
 	return Command(frame[2]) != TimeFrame || (frame[0] == 0 && frame[1] == 0)
 }
 
-// repairLeadingByte restores the first byte of a frame that started after an
-// idle gap. The idle line sits in the space state, so the receiver reads a
-// continuous run of null characters and is still inside one of them when the
-// real start bit arrives — it swallows the first byte and reports 0x00 instead.
+// repairLeadingByte restores the first byte of a frame that was received with
+// the parity check on: the byte carries the ninth bit, fails space parity and
+// reaches us as 0x00. The recordings made that way need it, 88% of their frames
+// fail the CRC without it, and so does a port whose check can not be turned off.
 // It is only a fallback, because the master also sends frames that really begin
-// with 0x00. Without it, 88% of the frames fail their CRC and are dropped.
+// with 0x00.
 func repairLeadingByte(data []byte) ([]byte, bool) {
 	if data[0] != 0x00 {
 		return nil, false
